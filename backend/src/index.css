@@ -1,0 +1,53 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* src/shared/hibiscus-global.css */
+:root {
+  --hb-bg: #F4F6F4;
+  --hb-surface: #FFFFFF;
+  --hb-surface-tint: #FBF9F6;
+  --hb-ink: #18221D;
+  --hb-muted: #5C6B63;
+  --hb-accent: #D9532F;
+  --hb-accent-soft: #FFF1EC;
+  --hb-leaf: #23533A;
+  --hb-leaf-soft: #E8F3EC;
+  --hb-gold: #E5A920;
+  --hb-border: #E1E7E3;
+  --hb-radius-card: 18px;
+  --hb-radius-pill: 10px;
+  --hb-shadow: 0 8px 24px rgba(24, 34, 29, 0.05);
+}
+
+body {
+  margin: 0;
+  background-color: var(--hb-bg);
+  color: var(--hb-ink);
+  font-family: 'Plus Jakarta Sans', 'Inter', 'Segoe UI', system-ui, sans-serif;
+}
+
+/* Gentle cross-tab polish for buttons, inputs, and tables inside child tabs */
+[data-hibiscus-app='true'] main button {
+  border-radius: var(--hb-radius-pill);
+  transition: transform 0.12s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+[data-hibiscus-app='true'] main button:hover {
+  transform: translateY(-1px);
+}
+
+[data-hibiscus-app='true'] main input,
+[data-hibiscus-app='true'] main select,
+[data-hibiscus-app='true'] main textarea {
+  border-radius: var(--hb-radius-pill);
+  border-color: var(--hb-border);
+}
+
+[data-hibiscus-app='true'] main table {
+  border-collapse: separate;
+  border-spacing: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  background-color: var(--hb-surface);
+}
