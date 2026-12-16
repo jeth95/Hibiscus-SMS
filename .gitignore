@@ -5,3 +5,5 @@
 .gitignore
 
 **/nbproject/
+
+**/target/
