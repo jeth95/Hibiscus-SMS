@@ -10,7 +10,13 @@ const isTruthyHoldValue = (val) => {
   if (typeof val === 'number') return val === 1;
   if (typeof val === 'string') {
     const cleaned = val.trim().toLowerCase();
-    return cleaned === 'true' || cleaned === '1' || cleaned === 'yes' || cleaned === 'hold';
+    return (
+      cleaned === 'true' ||
+      cleaned === '1' ||
+      cleaned === 'yes' ||
+      cleaned === 'hold' ||
+      cleaned === 'active'
+    );
   }
   return false;
 };
@@ -18,22 +24,32 @@ const isTruthyHoldValue = (val) => {
 const extractHoldFromStudent = (student) => {
   if (!student || typeof student !== 'object') return null;
 
-  const rawFlag =
-    student.financial_hold ??
-    student.financialHold ??
-    student.tuitionHold ??
-    student.tuition_hold ??
-    student.hasHold ??
-    student.onHold ??
-    student.blocked;
+  const candidateFlags = [
+    student.financial_hold,
+    student.financialHold,
+    student.tuitionHold,
+    student.tuition_hold,
+    student.hasHold,
+    student.has_hold,
+    student.onHold,
+    student.on_hold,
+    student.blocked,
+    student.gradeHold,
+    student.grade_hold,
+    student.holdStatus,
+    student.hold_status
+  ];
 
-  if (isTruthyHoldValue(rawFlag)) {
+  if (candidateFlags.some(isTruthyHoldValue)) {
     return {
       hasHold: true,
       reason:
         student.holdReason ||
+        student.hold_reason ||
         student.financialHoldReason ||
+        student.financial_hold_reason ||
         student.tuitionHoldReason ||
+        student.tuition_hold_reason ||
         'Tuition balance due'
     };
   }
@@ -86,16 +102,19 @@ export async function resolveStudentFinancialHold({
   tenantId = 'mrwoo',
   teacherUsername = 'mrwoo',
   studentId = null,
+  studentUserId = null,
   studentName = '',
   studentKeys = [],
   student = null,
+  studentRecord = null,
   checkApi = false
 }) {
+  const effectiveStudent = student || studentRecord || null;
   const cleanTenant = String(tenantId || teacherUsername || 'mrwoo').trim();
   const cleanOwner = String(teacherUsername || 'mrwoo').trim().toLowerCase() || 'mrwoo';
 
   // 1. Check hold flag directly on matched student object (from DB / /api/students)
-  const studentObjHold = extractHoldFromStudent(student);
+  const studentObjHold = extractHoldFromStudent(effectiveStudent);
   if (studentObjHold) {
     return studentObjHold;
   }
@@ -105,33 +124,56 @@ export async function resolveStudentFinancialHold({
       [
         ...(Array.isArray(studentKeys) ? studentKeys : []),
         studentId,
+        studentUserId,
         studentName,
-        student?.id,
-        student?.studentId,
-        student?.student_id,
-        student?.username,
-        student?.email
+        effectiveStudent?.id,
+        effectiveStudent?.studentId,
+        effectiveStudent?.student_id,
+        effectiveStudent?.userId,
+        effectiveStudent?.user_id,
+        effectiveStudent?.username,
+        effectiveStudent?.email
       ]
         .map(normalizeKey)
         .filter(Boolean)
     )
   );
 
-  // 2. Local override check scoped by tenant + teacher + student keys
+  // 2. Local override check: exact scope first, then any scope in hibiscus_financial_holds_v1
   const map = readLocalHoldsMap();
   const scope = `${normalizeKey(cleanTenant)}::${normalizeKey(cleanOwner)}`;
   const scopedHolds = map[scope] || {};
 
   for (const key of allKeys) {
-    if (scopedHolds[key]?.hasHold) {
+    const entry = scopedHolds[key];
+    if (entry && (entry.hasHold || isTruthyHoldValue(entry))) {
       return {
         hasHold: true,
-        reason: scopedHolds[key]?.reason || 'Grades withheld due to tuition balance'
+        reason:
+          typeof entry === 'object'
+            ? entry.reason || 'Grades withheld due to tuition balance'
+            : 'Grades withheld due to tuition balance'
       };
     }
   }
 
-  // 3. Optional backend endpoint check (disabled by default until endpoint exists)
+  for (const [scopeKey, bucket] of Object.entries(map)) {
+    if (scopeKey === scope || !bucket || typeof bucket !== 'object') continue;
+    for (const key of allKeys) {
+      const entry = bucket[key];
+      if (entry && (entry.hasHold || isTruthyHoldValue(entry))) {
+        return {
+          hasHold: true,
+          reason:
+            typeof entry === 'object'
+              ? entry.reason || 'Grades withheld due to tuition balance'
+              : 'Grades withheld due to tuition balance'
+        };
+      }
+    }
+  }
+
+  // 3. Optional backend endpoint check (only when checkApi is explicitly true)
   if (checkApi && allKeys.length > 0) {
     const primaryKey = encodeURIComponent(allKeys[0]);
     const qs = `tenantId=${encodeURIComponent(cleanTenant)}&teacherUsername=${encodeURIComponent(cleanOwner)}`;

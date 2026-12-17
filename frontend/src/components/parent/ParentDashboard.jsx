@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { Bell, Clock, BookOpen } from 'lucide-react';
 import {
   HIBISCUS_COLORS,
-  cardStyle,
   scoreToLetterGrade,
   formatTermScoreCell,
   normalizeList,
@@ -13,13 +13,31 @@ import {
   useGradebookOptions,
   calculateWeightedGradePercentage
 } from '../teacher/options/gradebookOptionsStore';
-import ParentPortalChrome from './ParentPortalChrome';
+import ParentPortalChrome, { ParentContentHeader } from './ParentPortalChrome';
 import StudentClassesTab from '../student/StudentClassesTab';
 import StudentAssignmentsTab from '../student/StudentAssignmentsTab';
 import StudentTeachersTab from '../student/StudentTeachersTab';
 import StudentMoreTab from '../student/StudentMoreTab';
 
 const API_BASE = 'http://localhost:8080/api';
+
+const sidebarCardStyle = (topAccentColor = null) => ({
+  backgroundColor: '#FFFFFF',
+  borderRadius: '10px',
+  border: '1px solid #E5E7EB',
+  borderTop: topAccentColor ? `2px solid ${topAccentColor}` : '1px solid #E5E7EB',
+  boxShadow: '0 1px 2px rgba(15, 23, 42, 0.03)'
+});
+
+const feedCardStyle = (topAccentColor) => ({
+  backgroundColor: '#FFFFFF',
+  borderRadius: '10px',
+  border: '1px solid #E5E7EB',
+  borderTop: `2px solid ${topAccentColor}`,
+  boxShadow: '0 1px 2px rgba(15, 23, 42, 0.03)',
+  minHeight: '360px',
+  padding: '18px 20px'
+});
 
 const normalizePersonKey = (val = '') =>
   String(val ?? '')
@@ -34,16 +52,64 @@ const isPlaceholderTeacherName = (val = '') => {
   return !clean || clean === 'teacher' || clean === 'default';
 };
 
-const buildInitials = (label = '') => {
-  if (isPlaceholderTeacherName(label)) return 'TC';
-  const parts = String(label || '')
-    .replace(/[^a-zA-Z0-9\s]/g, ' ')
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (parts.length === 0) return 'TC';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+const extractTeacherCoverAndProfile = (sourceObj = {}) => {
+  if (!sourceObj || typeof sourceObj !== 'object') {
+    return {};
+  }
+  const profileObj =
+    sourceObj.profile && typeof sourceObj.profile === 'object' ? sourceObj.profile : {};
+  const coverObj =
+    sourceObj.cover && typeof sourceObj.cover === 'object'
+      ? sourceObj.cover
+      : profileObj.cover && typeof profileObj.cover === 'object'
+      ? profileObj.cover
+      : {};
+
+  return {
+    coverColor:
+      sourceObj.coverColor ||
+      sourceObj.cover_color ||
+      profileObj.coverColor ||
+      profileObj.cover_color ||
+      coverObj.color ||
+      '',
+    coverGradient:
+      sourceObj.coverGradient ||
+      sourceObj.cover_gradient ||
+      profileObj.coverGradient ||
+      profileObj.cover_gradient ||
+      coverObj.gradient ||
+      '',
+    coverTheme:
+      sourceObj.coverTheme ||
+      sourceObj.cover_theme ||
+      profileObj.coverTheme ||
+      profileObj.cover_theme ||
+      coverObj.theme ||
+      '',
+    coverImage:
+      sourceObj.coverImage ||
+      sourceObj.cover_image ||
+      sourceObj.bannerUrl ||
+      sourceObj.banner_url ||
+      profileObj.coverImage ||
+      profileObj.cover_image ||
+      coverObj.image ||
+      coverObj.url ||
+      '',
+    avatarUrl:
+      sourceObj.avatarUrl ||
+      sourceObj.avatar_url ||
+      sourceObj.photoUrl ||
+      sourceObj.photo_url ||
+      profileObj.avatarUrl ||
+      profileObj.photoUrl ||
+      '',
+    bio: sourceObj.bio || profileObj.bio || '',
+    phone: sourceObj.phone || profileObj.phone || '',
+    officeHours:
+      sourceObj.officeHours || sourceObj.office_hours || profileObj.officeHours || ''
+  };
 };
 
 const unwrapSessionUser = (raw) => {
@@ -124,10 +190,15 @@ const extractGuardianDisplayName = (obj, username = '', fallbackName = '') => {
   return isUsable(cleanFallback) ? cleanFallback : 'Guardian';
 };
 
-const fetchTeacherFromDashboard = async (handle, tenantId = '') => {
+const fetchTeacherFromDashboard = async (handle, tenantId = '', cache = null) => {
   const cleanHandle = String(handle || '').trim().toLowerCase();
   const cleanTenant = String(tenantId || cleanHandle).trim();
   if (!cleanHandle || cleanHandle === 'default') return null;
+
+  const cacheKey = `${cleanHandle}::${cleanTenant.toLowerCase()}`;
+  if (cache && cache.has(cacheKey)) {
+    return cache.get(cacheKey);
+  }
 
   const params = new URLSearchParams();
   if (cleanTenant && cleanTenant.toLowerCase() !== 'default_school') {
@@ -142,10 +213,16 @@ const fetchTeacherFromDashboard = async (handle, tenantId = '') => {
           ? { 'X-Tenant-Id': cleanTenant }
           : {}
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      if (cache) cache.set(cacheKey, null);
+      return null;
+    }
     const data = await res.json();
-    const t = data?.teacher;
-    if (!t || typeof t !== 'object') return null;
+    const t = data?.teacher || data?.profile || data;
+    if (!t || typeof t !== 'object') {
+      if (cache) cache.set(cacheKey, null);
+      return null;
+    }
 
     const first = String(t.firstName || t.first_name || '').trim();
     const last = String(t.lastName || t.last_name || '').trim();
@@ -155,8 +232,15 @@ const fetchTeacherFromDashboard = async (handle, tenantId = '') => {
     const name = isPlaceholderTeacherName(rawName) ? '' : rawName;
     const rawEmail = String(t.email || t.teacherEmail || '').trim();
     const email = rawEmail.toLowerCase().endsWith('@hibiscus.edu') ? '' : rawEmail;
-    return { name, email };
+    const extras = {
+      ...extractTeacherCoverAndProfile(data),
+      ...extractTeacherCoverAndProfile(t)
+    };
+    const result = { name, email, ...extras, rawTeacher: t };
+    if (cache) cache.set(cacheKey, result);
+    return result;
   } catch {
+    if (cache) cache.set(cacheKey, null);
     return null;
   }
 };
@@ -164,6 +248,7 @@ const fetchTeacherFromDashboard = async (handle, tenantId = '') => {
 const extractTeacherInfoFromCourse = (course, fallbackName = '', fallbackEmail = '') => {
   let name = '';
   let email = '';
+  let extras = extractTeacherCoverAndProfile(course);
 
   if (course?.teacher && typeof course.teacher === 'object') {
     const tObj = course.teacher;
@@ -173,6 +258,7 @@ const extractTeacherInfoFromCourse = (course, fallbackName = '', fallbackEmail =
         : tObj.name || tObj.fullName || tObj.full_name || tObj.displayName || '') || ''
     ).trim();
     email = String(tObj.email || tObj.teacherEmail || tObj.teacher_email || '').trim();
+    extras = { ...extras, ...extractTeacherCoverAndProfile(tObj) };
   }
 
   if (!name) {
@@ -216,12 +302,15 @@ const extractTeacherInfoFromCourse = (course, fallbackName = '', fallbackEmail =
   return {
     name: cleanName,
     email: email || fallbackEmail || '',
-    handle
+    handle,
+    ...extras
   };
 };
 
-const extractStudentKeys = (st, fallbackName = '', fallbackId = null) =>
-  Array.from(
+const extractStudentKeys = (st, fallbackName = '', fallbackId = null) => {
+  const first = String(st?.firstName ?? st?.first_name ?? '').trim();
+  const last = String(st?.lastName ?? st?.last_name ?? '').trim();
+  return Array.from(
     new Set(
       [
         st?.id,
@@ -233,22 +322,124 @@ const extractStudentKeys = (st, fallbackName = '', fallbackId = null) =>
         st?.email,
         fallbackId,
         getStudentLabel(st),
-        fallbackName
+        fallbackName,
+        first && last ? `${first} ${last}` : '',
+        first && last ? `${last}, ${first}` : ''
       ]
         .filter((v) => v !== undefined && v !== null && String(v).trim() !== '')
         .map((v) => String(v).trim())
     )
   );
+};
 
-const isStudentRowHeld = (st) => {
-  const raw = st?.financial_hold ?? st?.financialHold ?? st?.hasHold ?? st?.hold;
-  if (typeof raw === 'boolean') return raw;
-  if (typeof raw === 'number') return raw === 1;
-  if (typeof raw === 'string') {
-    const clean = raw.trim().toLowerCase();
-    return clean === '1' || clean === 'true' || clean === 'yes' || clean === 'hold';
+const parseTruthFlag = (val) => {
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'number') return val === 1;
+  if (typeof val === 'string') {
+    const clean = val.trim().toLowerCase();
+    return (
+      clean === '1' ||
+      clean === 'true' ||
+      clean === 'yes' ||
+      clean === 'hold' ||
+      clean === 'active'
+    );
   }
   return false;
+};
+
+const isStudentRowHeld = (st) => {
+  if (!st || typeof st !== 'object') return false;
+  return (
+    parseTruthFlag(st?.financial_hold) ||
+    parseTruthFlag(st?.financialHold) ||
+    parseTruthFlag(st?.hasHold) ||
+    parseTruthFlag(st?.has_hold) ||
+    parseTruthFlag(st?.hold) ||
+    parseTruthFlag(st?.tuitionHold) ||
+    parseTruthFlag(st?.tuition_hold) ||
+    parseTruthFlag(st?.gradeHold) ||
+    parseTruthFlag(st?.grade_hold)
+  );
+};
+
+const checkLocalStorageHold = (keys = []) => {
+  const normKeys = new Set(keys.map((k) => normalizePersonKey(k)).filter(Boolean));
+  const exactKeys = new Set(
+    keys.map((k) => String(k ?? '').trim().toLowerCase()).filter(Boolean)
+  );
+  if (normKeys.size === 0 && exactKeys.size === 0) return null;
+
+  for (let i = 0; i < window.localStorage.length; i += 1) {
+    const storageKey = window.localStorage.key(i);
+    if (!storageKey) continue;
+    const lowKey = storageKey.toLowerCase();
+    if (
+      !lowKey.includes('hold') &&
+      !lowKey.includes('financial') &&
+      !lowKey.includes('tuition')
+    ) {
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(storageKey) || 'null');
+      if (!parsed || typeof parsed !== 'object') continue;
+
+      const entries = Array.isArray(parsed)
+        ? parsed
+        : typeof parsed.holds === 'object' && parsed.holds !== null
+        ? Object.entries(parsed.holds).map(([k, v]) =>
+            typeof v === 'object' && v !== null ? { key: k, ...v } : { key: k, active: v }
+          )
+        : Object.entries(parsed).map(([k, v]) =>
+            typeof v === 'object' && v !== null ? { key: k, ...v } : { key: k, active: v }
+          );
+
+      for (const item of entries) {
+        if (!item || typeof item !== 'object') continue;
+        const candidates = [
+          item.key,
+          item.id,
+          item.studentId,
+          item.student_id,
+          item.userId,
+          item.user_id,
+          item.studentName,
+          item.student_name,
+          item.name
+        ]
+          .filter((v) => v !== undefined && v !== null && String(v).trim() !== '')
+          .map((v) => String(v).trim());
+
+        const matched = candidates.some(
+          (c) => exactKeys.has(c.toLowerCase()) || normKeys.has(normalizePersonKey(c))
+        );
+        if (!matched) continue;
+
+        const isActive =
+          parseTruthFlag(item.active) ||
+          parseTruthFlag(item.hasHold) ||
+          parseTruthFlag(item.financialHold) ||
+          parseTruthFlag(item.hold) ||
+          parseTruthFlag(item.status) ||
+          (typeof item === 'object' &&
+            !('active' in item) &&
+            !('hasHold' in item) &&
+            !('hold' in item) &&
+            Boolean(item.reason));
+
+        if (isActive) {
+          return {
+            hasHold: true,
+            reason: item.reason || item.note || 'Tuition balance due'
+          };
+        }
+      }
+    } catch {
+      // Ignore non-JSON entries
+    }
+  }
+  return null;
 };
 
 const resolveCategoryName = (assignment, categoriesSection) => {
@@ -471,7 +662,7 @@ function ParentStudentProfileView({ card, onBack }) {
   const rows = buildStudentProfileRows(card?.rawStudent, card?.name);
 
   return (
-    <main style={{ padding: '14px 24px 32px', maxWidth: '1040px' }}>
+    <div style={{ padding: '8px 28px 32px', maxWidth: '1040px' }}>
       <div
         style={{
           display: 'flex',
@@ -480,24 +671,17 @@ function ParentStudentProfileView({ card, onBack }) {
           marginBottom: '12px'
         }}
       >
-        <h2
-          style={{
-            margin: 0,
-            fontSize: '0.98rem',
-            fontWeight: '600',
-            color: HIBISCUS_COLORS.charcoal
-          }}
-        >
+        <h2 style={{ margin: 0, fontSize: '1rem', fontWeight: '700' }}>
           Student Profile
         </h2>
         <button
           type="button"
           onClick={onBack}
           style={{
-            backgroundColor: HIBISCUS_COLORS.cardBg,
-            border: `1px solid ${HIBISCUS_COLORS.borderWarm}`,
-            borderRadius: '5px',
-            padding: '5px 12px',
+            backgroundColor: '#FFFFFF',
+            border: '1px solid #E5E7EB',
+            borderRadius: '8px',
+            padding: '6px 12px',
             fontSize: '0.8rem',
             fontWeight: '600',
             color: HIBISCUS_COLORS.charcoal,
@@ -508,56 +692,32 @@ function ParentStudentProfileView({ card, onBack }) {
         </button>
       </div>
 
-      <div
-        style={{
-          backgroundColor: HIBISCUS_COLORS.cardBg,
-          border: `1px solid ${HIBISCUS_COLORS.borderWarm}`,
-          borderTop: `3px solid ${HIBISCUS_COLORS.leafGreen}`,
-          borderRadius: '6px',
-          overflow: 'hidden'
-        }}
-      >
-        <table
-          style={{
-            width: '100%',
-            borderCollapse: 'collapse',
-            fontSize: '0.84rem'
-          }}
-        >
+      <div style={{ ...sidebarCardStyle(null), overflow: 'hidden' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.84rem' }}>
           <tbody>
             {rows.map((row) => (
-              <tr
-                key={row.label}
-                style={{
-                  borderBottom: `1px solid ${HIBISCUS_COLORS.borderWarm}`
-                }}
-              >
+              <tr key={row.label} style={{ borderBottom: '1px solid #F1F3F5' }}>
                 <td
                   style={{
                     width: '170px',
-                    padding: '10px 14px',
-                    fontWeight: '700',
-                    color: HIBISCUS_COLORS.charcoal,
-                    backgroundColor: HIBISCUS_COLORS.surfaceWarm,
-                    borderRight: `1px solid ${HIBISCUS_COLORS.borderWarm}`
+                    padding: '10px 16px',
+                    fontWeight: '600',
+                    color: HIBISCUS_COLORS.textMuted,
+                    backgroundColor: '#F9FAFB',
+                    borderRight: '1px solid #ECEEF2'
                   }}
                 >
                   {row.label}
                 </td>
-                <td
-                  style={{
-                    padding: '10px 14px',
-                    color: HIBISCUS_COLORS.textBody
-                  }}
-                >
-                  {row.value || ''}
+                <td style={{ padding: '10px 16px', color: HIBISCUS_COLORS.charcoal }}>
+                  {row.value || '—'}
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-    </main>
+    </div>
   );
 }
 
@@ -573,7 +733,7 @@ export default function ParentDashboard({
   teacherName = '',
   teacherEmail = '',
   termLabel = 'Trimester 2',
-  termRange = 'November 16, 2026  to  January 22, 2027',
+  termRange = 'November 16, 2026 to January 22, 2027',
   tenantId = '',
   teacherUsername = '',
   onLogout
@@ -625,6 +785,7 @@ export default function ParentDashboard({
 
   const loadParentPortalData = useCallback(async () => {
     setIsLoading(true);
+    const teacherDashCache = new Map();
     const queryParams = new URLSearchParams();
     if (effectiveTenant) queryParams.set('tenantId', effectiveTenant);
     if (ownerKey) queryParams.set('teacherUsername', ownerKey);
@@ -648,9 +809,7 @@ export default function ParentDashboard({
       parentUsername || storedSession?.username || storedSession?.userName || ''
     ).trim();
 
-    const resolvedEmail = String(
-      parentEmail || storedSession?.email || ''
-    ).trim();
+    const resolvedEmail = String(parentEmail || storedSession?.email || '').trim();
 
     let nextGuardianName = extractGuardianDisplayName(
       storedSession,
@@ -670,6 +829,11 @@ export default function ParentDashboard({
           }).catch(() => null),
           fetch(`${API_BASE}/guardians`).catch(() => null)
         ]);
+
+      const anyOk = [studentsRes, coursesRes, assignmentsRes, billboardRes, guardiansRes].some(
+        (r) => r && r.ok
+      );
+      setIsLiveData(anyOk);
 
       const guardiansList =
         guardiansRes && guardiansRes.ok
@@ -746,6 +910,12 @@ export default function ParentDashboard({
         studentsRes && studentsRes.ok
           ? normalizeList(await studentsRes.json(), 'students')
           : [];
+      if (rawStudents.length === 0 && query) {
+        const fallbackStudentsRes = await fetch(`${API_BASE}/students`).catch(() => null);
+        if (fallbackStudentsRes && fallbackStudentsRes.ok) {
+          rawStudents = normalizeList(await fallbackStudentsRes.json(), 'students');
+        }
+      }
 
       const expectedStudentIds = new Set(
         rawChildrenLinks
@@ -777,15 +947,17 @@ export default function ParentDashboard({
         coursesRes && coursesRes.ok
           ? normalizeList(await coursesRes.json(), 'courses')
           : [];
+      if (rawCourses.length === 0 && query) {
+        const fallbackCoursesRes = await fetch(`${API_BASE}/courses`).catch(() => null);
+        if (fallbackCoursesRes && fallbackCoursesRes.ok) {
+          rawCourses = normalizeList(await fallbackCoursesRes.json(), 'courses');
+        }
+      }
+
       let rawAssignments =
         assignmentsRes && assignmentsRes.ok
           ? normalizeList(await assignmentsRes.json(), 'assignments')
           : [];
-      const rawBillboard =
-        billboardRes && billboardRes.ok
-          ? normalizeList(await billboardRes.json(), 'announcements')
-          : [];
-
       if (rawAssignments.length === 0 && query) {
         const allAssignmentsRes = await fetch(`${API_BASE}/assignments`).catch(() => null);
         if (allAssignmentsRes && allAssignmentsRes.ok) {
@@ -793,12 +965,12 @@ export default function ParentDashboard({
         }
       }
 
+      const rawBillboard =
+        billboardRes && billboardRes.ok
+          ? normalizeList(await billboardRes.json(), 'announcements')
+          : [];
+
       setAllAssignments(rawAssignments);
-      setIsLiveData(
-        [studentsRes, coursesRes, assignmentsRes, billboardRes, guardiansRes].some(
-          (r) => r && r.ok
-        )
-      );
 
       const explicitLinks = [
         ...(Array.isArray(linkedStudents) ? linkedStudents : []),
@@ -931,6 +1103,8 @@ export default function ParentDashboard({
       const cards = await Promise.all(
         guardianStudents.map(async (st, sIdx) => {
           const sid = st?.id ?? st?.studentId ?? st?.student_id ?? `child-${sIdx}`;
+          const candidateUserId =
+            st?.userId ?? st?.user_id ?? st?.studentUserId ?? st?.student_user_id ?? null;
           const label = getStudentLabel(st) || 'Student';
           const keys = extractStudentKeys(st, label, sid);
           const keySetLower = new Set(keys.map((k) => k.toLowerCase()));
@@ -938,20 +1112,61 @@ export default function ParentDashboard({
             keys.map((k) => normalizePersonKey(k)).filter(Boolean)
           );
 
-          const resolvedHold = await resolveStudentFinancialHold({
-            apiBase: API_BASE,
-            tenantId: effectiveTenant,
-            teacherUsername: ownerKey,
-            studentId: sid,
-            studentName: label,
-            studentKeys: keys
-          });
+          const dbHoldFlag =
+            st?.financial_hold === 1 ||
+            st?.financial_hold === true ||
+            String(st?.financial_hold ?? '').trim().toLowerCase() === 'true' ||
+            String(st?.financial_hold ?? '').trim() === '1' ||
+            Boolean(st?.financialHold);
+
+          let resolvedHold = dbHoldFlag
+            ? {
+                hasHold: true,
+                reason: st?.holdReason || st?.hold_reason || 'Tuition balance due'
+              }
+            : await resolveStudentFinancialHold({
+                apiBase: API_BASE,
+                tenantId: effectiveTenant,
+                teacherUsername: ownerKey,
+                studentId: sid,
+                studentUserId: candidateUserId,
+                studentName: label,
+                studentKeys: keys,
+                student: st,
+                studentRecord: st,
+                checkApi: false
+              }).catch(() => ({ hasHold: false, reason: '' }));
+
+          if (!resolvedHold?.hasHold && ownerKey && effectiveTenant !== ownerKey) {
+            const ownerHold = await resolveStudentFinancialHold({
+              apiBase: API_BASE,
+              tenantId: ownerKey,
+              teacherUsername: ownerKey,
+              studentId: sid,
+              studentUserId: candidateUserId,
+              studentName: label,
+              studentKeys: keys,
+              student: st,
+              studentRecord: st,
+              checkApi: false
+            }).catch(() => ({ hasHold: false, reason: '' }));
+            if (ownerHold?.hasHold) {
+              resolvedHold = ownerHold;
+            }
+          }
+
+          const localHold = !resolvedHold?.hasHold ? checkLocalStorageHold(keys) : null;
 
           const holdStatus =
-            resolvedHold.hasHold || isStudentRowHeld(st)
+            resolvedHold?.hasHold || localHold?.hasHold || isStudentRowHeld(st)
               ? {
                   hasHold: true,
-                  reason: resolvedHold.reason || 'Tuition balance due'
+                  reason:
+                    resolvedHold?.reason ||
+                    localHold?.reason ||
+                    st?.holdReason ||
+                    st?.hold_reason ||
+                    'Tuition balance due'
                 }
               : { hasHold: false, reason: '' };
 
@@ -1036,6 +1251,8 @@ export default function ParentDashboard({
 
                 let finalTeacherName = courseTeacher.name;
                 let finalTeacherEmail = courseTeacher.email;
+                let finalTeacherExtras = extractTeacherCoverAndProfile(courseTeacher);
+
                 const lookupHandle =
                   courseTeacher.handle ||
                   String(st?.teacherUsername || st?.tenantId || '').trim().toLowerCase() ||
@@ -1047,19 +1264,23 @@ export default function ParentDashboard({
                   effectiveTenant ||
                   lookupHandle;
 
-                if (
-                  (isPlaceholderTeacherName(finalTeacherName) || !finalTeacherEmail) &&
-                  lookupHandle
-                ) {
+                if (lookupHandle) {
                   const dashTeacher = await fetchTeacherFromDashboard(
                     lookupHandle,
-                    lookupTenant
+                    lookupTenant,
+                    teacherDashCache
                   );
-                  if (dashTeacher?.name && isPlaceholderTeacherName(finalTeacherName)) {
-                    finalTeacherName = dashTeacher.name;
-                  }
-                  if (!finalTeacherEmail && dashTeacher?.email) {
-                    finalTeacherEmail = dashTeacher.email;
+                  if (dashTeacher) {
+                    if (dashTeacher.name) {
+                      finalTeacherName = dashTeacher.name;
+                    }
+                    if (dashTeacher.email) {
+                      finalTeacherEmail = dashTeacher.email;
+                    }
+                    finalTeacherExtras = {
+                      ...finalTeacherExtras,
+                      ...extractTeacherCoverAndProfile(dashTeacher)
+                    };
                   }
                 }
 
@@ -1086,7 +1307,11 @@ export default function ParentDashboard({
                       return;
                     }
                     const scoreItem = extractScoreItemForKeys(a, keys, categoriesSection);
-                    if (scoreItem && typeof scoreItem.pct === 'number' && !Number.isNaN(scoreItem.pct)) {
+                    if (
+                      scoreItem &&
+                      typeof scoreItem.pct === 'number' &&
+                      !Number.isNaN(scoreItem.pct)
+                    ) {
                       items.push(scoreItem);
                     }
                   });
@@ -1101,6 +1326,14 @@ export default function ParentDashboard({
                     : null;
                 const letter = avgPct !== null ? scoreToLetterGrade(avgPct) : '—';
 
+                const resolvedTeacherObj = {
+                  name: !isPlaceholderTeacherName(finalTeacherName)
+                    ? finalTeacherName
+                    : 'Teacher',
+                  email: finalTeacherEmail || '',
+                  ...finalTeacherExtras
+                };
+
                 return {
                   id: cId ?? `${cTitle}-${cIdx}`,
                   studentId: sid,
@@ -1110,10 +1343,10 @@ export default function ParentDashboard({
                   childKeys: keys,
                   hasHold: holdStatus.hasHold,
                   name: cTitle,
-                  teacherName: !isPlaceholderTeacherName(finalTeacherName)
-                    ? finalTeacherName
-                    : 'Teacher',
-                  teacherEmail: finalTeacherEmail || '',
+                  teacherName: resolvedTeacherObj.name,
+                  teacherEmail: resolvedTeacherObj.email,
+                  teacher: resolvedTeacherObj,
+                  ...finalTeacherExtras,
                   shortGrade: holdStatus.hasHold ? 'Hold' : letter,
                   grade: holdStatus.hasHold
                     ? 'Withheld'
@@ -1141,36 +1374,42 @@ export default function ParentDashboard({
       setChildCards(cards);
 
       const firstEnrolledCourse = cards.flatMap((c) => c.classes)[0] || null;
-      if (
-        firstEnrolledCourse?.teacherName &&
-        !isPlaceholderTeacherName(firstEnrolledCourse.teacherName)
-      ) {
-        setResolvedTeacher({
-          name: firstEnrolledCourse.teacherName,
-          email: firstEnrolledCourse.teacherEmail || teacherEmail || ''
-        });
-      } else {
-        const fallbackHandle =
-          ownerKey ||
-          String(
-            cards[0]?.rawStudent?.teacherUsername ||
-              cards[0]?.rawStudent?.tenantId ||
-              ''
-          )
-            .trim()
-            .toLowerCase();
-        const dashTeacher =
-          fallbackHandle && fallbackHandle !== 'default'
-            ? await fetchTeacherFromDashboard(fallbackHandle, effectiveTenant)
-            : null;
+      const fallbackHandle =
+        firstEnrolledCourse?.teacher?.handle ||
+        ownerKey ||
+        String(
+          cards[0]?.rawStudent?.teacherUsername ||
+            cards[0]?.rawStudent?.tenantId ||
+            ''
+        )
+          .trim()
+          .toLowerCase();
 
-        setResolvedTeacher({
-          name:
-            dashTeacher?.name ||
-            (!isPlaceholderTeacherName(teacherName) ? teacherName : 'Teacher'),
-          email: dashTeacher?.email || teacherEmail || ''
-        });
-      }
+      const dashTeacher =
+        fallbackHandle && fallbackHandle !== 'default'
+          ? await fetchTeacherFromDashboard(
+              fallbackHandle,
+              effectiveTenant,
+              teacherDashCache
+            )
+          : null;
+
+      setResolvedTeacher({
+        name:
+          dashTeacher?.name ||
+          (!isPlaceholderTeacherName(firstEnrolledCourse?.teacherName)
+            ? firstEnrolledCourse.teacherName
+            : !isPlaceholderTeacherName(teacherName)
+            ? teacherName
+            : 'Teacher'),
+        email:
+          dashTeacher?.email ||
+          firstEnrolledCourse?.teacherEmail ||
+          teacherEmail ||
+          '',
+        ...extractTeacherCoverAndProfile(firstEnrolledCourse?.teacher || {}),
+        ...extractTeacherCoverAndProfile(dashTeacher || {})
+      });
 
       const upcomingList = rawAssignments
         .filter((a) => {
@@ -1225,7 +1464,11 @@ export default function ParentDashboard({
     loadParentPortalData();
     const onDataChanged = () => loadParentPortalData();
     window.addEventListener('hibiscus:data-changed', onDataChanged);
-    return () => window.removeEventListener('hibiscus:data-changed', onDataChanged);
+    window.addEventListener('storage', onDataChanged);
+    return () => {
+      window.removeEventListener('hibiscus:data-changed', onDataChanged);
+      window.removeEventListener('storage', onDataChanged);
+    };
   }, [loadParentPortalData]);
 
   useEffect(() => {
@@ -1279,7 +1522,8 @@ export default function ParentDashboard({
 
     const expanded = [];
     allAssignments.forEach((assignment, aIdx) => {
-      const aCourseId = assignment?.course?.id ?? assignment?.courseId ?? assignment?.course_id;
+      const aCourseId =
+        assignment?.course?.id ?? assignment?.courseId ?? assignment?.course_id;
       const aCourseTitle = String(
         assignment?.course?.title || assignment?.courseTitle || ''
       )
@@ -1383,23 +1627,43 @@ export default function ParentDashboard({
         null
       : null;
 
+  const cardTeacher = useMemo(() => {
+    if (selectedClass?.teacher && !isPlaceholderTeacherName(selectedClass.teacher.name)) {
+      return {
+        ...resolvedTeacher,
+        ...selectedClass.teacher
+      };
+    }
+    const activeCourseTeacher = (activeCard?.classes || []).find(
+      (cls) => cls?.teacher && !isPlaceholderTeacherName(cls.teacher.name)
+    );
+    if (activeCourseTeacher) {
+      return {
+        ...resolvedTeacher,
+        ...activeCourseTeacher.teacher
+      };
+    }
+    return resolvedTeacher;
+  }, [selectedClass, activeCard, resolvedTeacher]);
+
   const anyHoldActive = childCards.some((c) => c.holdStatus?.hasHold);
 
   const subheaderTitle = selectedClass
-    ? `${selectedClass.name}  -  ${selectedClass.childName || activeCard?.name || 'Student'}`
+    ? `${selectedClass.name} - ${selectedClass.childName || activeCard?.name || 'Student'}`
     : profileCard
     ? 'Student Profile'
     : activeNav === 'Teachers'
-    ? resolvedTeacher.name
+    ? cardTeacher.name
     : activeNav === 'Home'
-    ? displayGuardianName
+    ? 'Home'
     : activeNav;
 
   return (
     <div
       style={{
         minHeight: '100vh',
-        backgroundColor: HIBISCUS_COLORS.surfaceWarm,
+        backgroundColor: '#F5F6F8',
+        display: 'flex',
         fontFamily:
           '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
         color: HIBISCUS_COLORS.charcoal
@@ -1412,319 +1676,323 @@ export default function ParentDashboard({
         onNavClick={handleNavClick}
         onLogout={onLogout}
         formattedDate={formattedDate}
-        contextTitle={subheaderTitle}
-        showBackButton={Boolean(selectedClass || profileCard || activeNav !== 'Home')}
-        onBackClick={() => {
-          if (selectedClass) {
-            setSelectedClassId(null);
-          } else if (profileCard) {
-            setProfileStudentId(null);
-          } else {
-            setActiveNav('Home');
-          }
-        }}
-        isLiveData={isLiveData}
-        statusTooltip={
-          isLiveData
-            ? `Connected (${effectiveTenant}${ownerKey ? ` / ${ownerKey}` : ''})`
-            : 'Backend API unreachable'
-        }
+        guardianName={displayGuardianName}
+        linkedStudents={childCards}
+        selectedStudentId={activeCard?.id}
+        onSelectStudent={(card) => setSelectedStudentId(card.id)}
       />
 
-      {anyHoldActive && !selectedClass && !profileCard && activeNav === 'Home' && (
-        <div
-          style={{
-            margin: '14px 24px 0',
-            padding: '10px 16px',
-            borderRadius: '6px',
-            backgroundColor: '#FEF2F2',
-            border: `1px solid ${HIBISCUS_COLORS.crimson}`,
-            color: HIBISCUS_COLORS.crimson,
-            fontSize: '0.84rem',
-            fontWeight: '600'
-          }}
-        >
-          Financial Hold Notice: Grades for students with an active tuition hold are withheld until tuition is cleared.
-        </div>
-      )}
+      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+        <ParentContentHeader
+          contextTitle={subheaderTitle}
+          isLiveData={isLiveData}
+          statusTooltip={
+            isLiveData
+              ? `Connected (${effectiveTenant}${ownerKey ? ` / ${ownerKey}` : ''})`
+              : 'Backend API unreachable'
+          }
+          onHelpClick={() => handleNavClick('Customer Support')}
+        />
 
-      {profileCard ? (
-        <ParentStudentProfileView
-          card={profileCard}
-          onBack={() => setProfileStudentId(null)}
-        />
-      ) : activeNav === 'Assignments' ? (
-        <StudentAssignmentsTab
-          classesList={allChildrenClasses}
-          allAssignments={allChildrenAssignments}
-          studentKeys={allChildrenKeys}
-          childrenList={childCards}
-          isLoading={isLoading}
-          onSelectClass={(cls) => handleSelectClass(cls)}
-        />
-      ) : activeNav === 'Teachers' ? (
-        <StudentTeachersTab
-          classesList={allChildrenClasses}
-          teacherName={resolvedTeacher.name}
-          teacherEmail={resolvedTeacher.email}
-          isLoading={isLoading}
-          onBackHome={() => handleNavClick('Home')}
-        />
-      ) : activeNav === 'Classes' || selectedClass ? (
-        <StudentClassesTab
-          classesList={allChildrenClasses}
-          allAssignments={allChildrenAssignments}
-          childrenList={childCards}
-          newsItems={newsItems}
-          teacherName={resolvedTeacher.name}
-          teacherEmail={resolvedTeacher.email}
-          isLoading={isLoading}
-          selectedClass={selectedClass}
-          onSelectClass={(cls) => handleSelectClass(cls)}
-        />
-      ) : activeNav === 'Home' ? (
-        <main
-          style={{
-            padding: '16px 24px 28px',
-            display: 'grid',
-            gridTemplateColumns: 'minmax(260px, 320px) 1fr 1fr',
-            gap: '18px',
-            alignItems: 'start'
-          }}
-        >
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-            {isLoading ? (
-              <section style={{ ...cardStyle(HIBISCUS_COLORS.coral), padding: '16px' }}>
-                <p style={{ margin: 0, fontSize: '0.82rem', color: HIBISCUS_COLORS.textMuted }}>
-                  Loading linked students...
-                </p>
-              </section>
-            ) : childCards.length === 0 ? (
-              <section style={{ ...cardStyle(HIBISCUS_COLORS.coral), padding: '16px' }}>
-                <h2 style={{ margin: '0 0 6px 0', fontSize: '0.96rem', fontWeight: '700' }}>
-                  No Linked Students
-                </h2>
-                <p style={{ margin: 0, fontSize: '0.82rem', color: HIBISCUS_COLORS.textMuted }}>
-                  No students are linked to this guardian account yet.
-                </p>
-              </section>
-            ) : (
-              childCards.map((card) => {
-                const isSelected = String(card.id) === String(activeCard?.id);
-                return (
-                  <section
-                    key={card.id}
-                    style={{
-                      ...cardStyle(HIBISCUS_COLORS.coral),
-                      padding: '16px',
-                      outline: isSelected ? `2px solid ${HIBISCUS_COLORS.coral}` : 'none'
-                    }}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleStudentLinkClick(card)}
+        {anyHoldActive && !selectedClass && !profileCard && activeNav === 'Home' && (
+          <div
+            style={{
+              margin: '12px 28px 4px',
+              padding: '10px 16px',
+              borderRadius: '10px',
+              backgroundColor: '#FEF2F2',
+              border: `1px solid ${HIBISCUS_COLORS.crimson}`,
+              color: HIBISCUS_COLORS.crimson,
+              fontSize: '0.84rem',
+              fontWeight: '600'
+            }}
+          >
+            Financial Hold Notice: Grades for students with an active tuition hold are withheld until tuition is cleared.
+          </div>
+        )}
+
+        {profileCard ? (
+          <ParentStudentProfileView
+            card={profileCard}
+            onBack={() => setProfileStudentId(null)}
+          />
+        ) : activeNav === 'Assignments' ? (
+          <StudentAssignmentsTab
+            classesList={allChildrenClasses}
+            allAssignments={allChildrenAssignments}
+            studentKeys={allChildrenKeys}
+            childrenList={childCards}
+            isLoading={isLoading}
+            onSelectClass={(cls) => handleSelectClass(cls)}
+          />
+        ) : activeNav === 'Teachers' ? (
+          <StudentTeachersTab
+            classesList={allChildrenClasses}
+            teacherName={cardTeacher.name}
+            teacherEmail={cardTeacher.email}
+            teacherProfile={cardTeacher}
+            isLoading={isLoading}
+            onBackHome={() => handleNavClick('Home')}
+          />
+        ) : activeNav === 'Classes' || selectedClass ? (
+          <StudentClassesTab
+            classesList={allChildrenClasses}
+            allAssignments={allChildrenAssignments}
+            childrenList={childCards}
+            newsItems={newsItems}
+            teacherName={cardTeacher.name}
+            teacherEmail={cardTeacher.email}
+            teacherProfile={cardTeacher}
+            isLoading={isLoading}
+            selectedClass={selectedClass}
+            onSelectClass={(cls) => handleSelectClass(cls)}
+          />
+        ) : activeNav === 'Home' ? (
+          <main
+            style={{
+              padding: '18px 28px 32px',
+              display: 'grid',
+              gridTemplateColumns: '245px minmax(0, 1fr) minmax(0, 1fr)',
+              gap: '16px',
+              alignItems: 'start'
+            }}
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              {isLoading ? (
+                <section style={{ ...sidebarCardStyle('#D94E28'), padding: '14px 16px' }}>
+                  <p style={{ margin: 0, fontSize: '0.78rem', color: HIBISCUS_COLORS.textMuted }}>
+                    Loading children...
+                  </p>
+                </section>
+              ) : childCards.length === 0 ? (
+                <section style={{ ...sidebarCardStyle('#D94E28'), padding: '14px 16px' }}>
+                  <div style={{ fontWeight: '700', fontSize: '0.88rem', marginBottom: '4px' }}>
+                    No Linked Children
+                  </div>
+                  <p style={{ margin: 0, fontSize: '0.78rem', color: HIBISCUS_COLORS.textMuted }}>
+                    No students are linked to this guardian account yet.
+                  </p>
+                </section>
+              ) : (
+                childCards.map((card, cIdx) => {
+                  const isSelected = String(card.id) === String(activeCard?.id);
+                  const accent = cIdx % 2 === 0 ? '#D94E28' : '#166534';
+                  return (
+                    <section
+                      key={card.id}
                       style={{
-                        background: 'none',
-                        border: 'none',
-                        padding: 0,
-                        margin: '0 0 10px 0',
-                        fontSize: '0.96rem',
-                        fontWeight: '700',
-                        color: HIBISCUS_COLORS.charcoal,
-                        cursor: 'pointer',
-                        display: 'block',
-                        textAlign: 'left'
+                        ...sidebarCardStyle(accent),
+                        padding: '14px 16px',
+                        outline: isSelected ? '2px solid rgba(217, 78, 40, 0.25)' : 'none'
                       }}
                     >
-                      {card.name}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => handleStudentLinkClick(card)}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          padding: 0,
+                          margin: '0 0 10px 0',
+                          fontWeight: '700',
+                          fontSize: '0.9rem',
+                          color: HIBISCUS_COLORS.charcoal,
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                          display: 'block',
+                          width: '100%'
+                        }}
+                      >
+                        {card.name}
+                      </button>
 
-                    {card.holdStatus?.hasHold ? (
-                      <p
-                        style={{
-                          margin: 0,
-                          fontSize: '0.82rem',
-                          color: HIBISCUS_COLORS.crimson,
-                          fontWeight: '600'
-                        }}
-                      >
-                        Grades withheld: {card.holdStatus.reason || 'Tuition balance due'}.
-                      </p>
-                    ) : card.classes.length === 0 ? (
-                      <p
-                        style={{
-                          margin: 0,
-                          fontSize: '0.82rem',
-                          color: HIBISCUS_COLORS.textMuted
-                        }}
-                      >
-                        No classes found.
-                      </p>
-                    ) : (
-                      <div
-                        style={{
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: '8px'
-                        }}
-                      >
-                        {card.classes.map((cls) => (
-                          <button
-                            key={cls.id}
-                            type="button"
-                            onClick={() => handleSelectClass(cls, card)}
-                            style={{
-                              display: 'flex',
-                              justifyContent: 'space-between',
-                              alignItems: 'center',
-                              width: '100%',
-                              background: 'none',
-                              border: 'none',
-                              padding: '3px 0',
-                              cursor: 'pointer',
-                              fontSize: '0.84rem',
-                              color: HIBISCUS_COLORS.coral,
-                              fontWeight: '500',
-                              textAlign: 'left'
-                            }}
-                          >
-                            <span>{cls.name}</span>
-                            <strong style={{ color: HIBISCUS_COLORS.charcoal }}>
-                              {cls.shortGrade}
-                            </strong>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </section>
-                );
-              })
-            )}
+                      {card.holdStatus?.hasHold ? (
+                        <p
+                          style={{
+                            margin: 0,
+                            fontSize: '0.78rem',
+                            color: HIBISCUS_COLORS.crimson,
+                            fontWeight: '600'
+                          }}
+                        >
+                          Hold: {card.holdStatus.reason || 'Tuition due'}
+                        </p>
+                      ) : card.classes.length === 0 ? (
+                        <p
+                          style={{
+                            margin: 0,
+                            fontSize: '0.78rem',
+                            color: HIBISCUS_COLORS.textMuted
+                          }}
+                        >
+                          No classes found.
+                        </p>
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                          {card.classes.map((cls) => (
+                            <button
+                              key={cls.id}
+                              type="button"
+                              onClick={() => handleSelectClass(cls, card)}
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                width: '100%',
+                                background: 'none',
+                                border: 'none',
+                                padding: 0,
+                                cursor: 'pointer',
+                                fontSize: '0.82rem',
+                                color: '#D94E28',
+                                fontWeight: '500',
+                                textAlign: 'left'
+                              }}
+                            >
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                <BookOpen size={13} color="#D94E28" />
+                                <span>{cls.name}</span>
+                              </span>
+                              <strong style={{ color: HIBISCUS_COLORS.charcoal }}>
+                                {cls.shortGrade}
+                              </strong>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  );
+                })
+              )}
 
-            <section
-              style={{
-                ...cardStyle(HIBISCUS_COLORS.leafGreen),
-                overflow: 'hidden'
-              }}
-            >
-              <div style={{ height: '64px', backgroundColor: '#DCFCE7' }} />
-              <div style={{ padding: '14px 16px 18px' }}>
+              <section style={{ ...sidebarCardStyle('#166534'), padding: '14px 16px' }}>
+                <div style={{ fontWeight: '700', fontSize: '0.88rem' }}>
+                  {termLabel}
+                </div>
                 <div
                   style={{
-                    width: '68px',
-                    height: '68px',
-                    borderRadius: '50%',
-                    backgroundColor: HIBISCUS_COLORS.leafGreen,
-                    border: `3px solid ${HIBISCUS_COLORS.cardBg}`,
-                    color: '#FFFFFF',
-                    fontWeight: '700',
-                    fontSize: '1.25rem',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    marginTop: '-48px',
-                    marginBottom: '10px'
+                    fontSize: '0.74rem',
+                    color: HIBISCUS_COLORS.textMuted,
+                    marginTop: '4px',
+                    lineHeight: 1.4
                   }}
                 >
-                  {buildInitials(resolvedTeacher.name)}
+                  {termRange}
                 </div>
-                <div style={{ fontWeight: '700', fontSize: '0.94rem' }}>
-                  {resolvedTeacher.name}
-                </div>
-                {resolvedTeacher.email && (
-                  <div
-                    style={{
-                      fontSize: '0.8rem',
-                      color: HIBISCUS_COLORS.textMuted,
-                      marginTop: '2px'
-                    }}
-                  >
-                    {resolvedTeacher.email}
-                  </div>
-                )}
-              </div>
-            </section>
-          </div>
+              </section>
+            </div>
 
-          <section style={{ ...cardStyle(HIBISCUS_COLORS.coral), padding: '16px 18px' }}>
-            <h2 style={{ margin: '0 0 10px 0', fontSize: '0.96rem', fontWeight: '700' }}>
-              News Feed
-            </h2>
-            {newsItems.length === 0 ? (
-              <p style={{ margin: 0, fontSize: '0.82rem', color: HIBISCUS_COLORS.textMuted }}>
-                This widget displays the most recent memos, bulletins, lesson log entries, and blog posts.
-              </p>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                {newsItems.map((item) => (
-                  <div
-                    key={item.id}
-                    style={{
-                      paddingBottom: '8px',
-                      borderBottom: `1px solid ${HIBISCUS_COLORS.borderWarm}`
-                    }}
-                  >
-                    <div style={{ fontWeight: '600', fontSize: '0.85rem' }}>{item.title}</div>
-                    {item.body && (
-                      <p style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: HIBISCUS_COLORS.textBody }}>
-                        {item.body}
-                      </p>
-                    )}
-                  </div>
-                ))}
+            <section style={feedCardStyle('#D94E28')}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  paddingBottom: '12px',
+                  borderBottom: '1px solid #F1F3F5',
+                  marginBottom: '14px'
+                }}
+              >
+                <h2 style={{ margin: 0, fontSize: '0.95rem', fontWeight: '700' }}>
+                  News Feed
+                </h2>
+                <Bell size={15} color="#D94E28" />
               </div>
-            )}
-          </section>
 
-          <section style={{ ...cardStyle(HIBISCUS_COLORS.leafGreen), padding: '16px 18px' }}>
-            <h2 style={{ margin: '0 0 10px 0', fontSize: '0.96rem', fontWeight: '700' }}>
-              Upcoming Events
-            </h2>
-            {upcomingEvents.length === 0 ? (
-              <p style={{ margin: 0, fontSize: '0.82rem', color: HIBISCUS_COLORS.textMuted }}>
-                No upcoming assignments due soon.
-              </p>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                {upcomingEvents.map((ev) => (
-                  <div
-                    key={ev.id}
-                    style={{
-                      padding: '8px 10px',
-                      borderRadius: '6px',
-                      backgroundColor: HIBISCUS_COLORS.surfaceWarm,
-                      border: `1px solid ${HIBISCUS_COLORS.borderWarm}`
-                    }}
-                  >
-                    <div style={{ fontWeight: '600', fontSize: '0.83rem' }}>{ev.title}</div>
-                    <div style={{ fontSize: '0.75rem', color: HIBISCUS_COLORS.textMuted }}>
-                      {ev.meta}
+              {newsItems.length === 0 ? (
+                <p style={{ margin: 0, fontSize: '0.8rem', color: HIBISCUS_COLORS.textMuted }}>
+                  No announcements posted yet.
+                </p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  {newsItems.map((item) => (
+                    <div
+                      key={item.id}
+                      style={{
+                        paddingBottom: '10px',
+                        borderBottom: '1px solid #F1F3F5'
+                      }}
+                    >
+                      <div style={{ fontWeight: '600', fontSize: '0.85rem' }}>{item.title}</div>
+                      {item.date && (
+                        <div style={{ fontSize: '0.73rem', color: HIBISCUS_COLORS.textMuted, marginTop: '2px' }}>
+                          {item.date}
+                        </div>
+                      )}
+                      {item.body && (
+                        <p style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: HIBISCUS_COLORS.textBody }}>
+                          {item.body}
+                        </p>
+                      )}
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section style={feedCardStyle('#166534')}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  paddingBottom: '12px',
+                  borderBottom: '1px solid #F1F3F5',
+                  marginBottom: '14px'
+                }}
+              >
+                <h2 style={{ margin: 0, fontSize: '0.95rem', fontWeight: '700' }}>
+                  Upcoming Events
+                </h2>
+                <Clock size={15} color="#166534" />
               </div>
-            )}
-          </section>
-        </main>
-      ) : (
-        <StudentMoreTab
-          activeSection={activeNav}
-          studentId={activeCard?.id ?? studentId}
-          studentName={activeCard?.name ?? studentName}
-          studentRecord={activeCard?.rawStudent || null}
-          studentKeys={allChildrenKeys}
-          classesList={allChildrenClasses}
-          allAssignments={allChildrenAssignments}
-          newsItems={newsItems}
-          upcomingEvents={upcomingEvents}
-          tenantId={effectiveTenant}
-          teacherUsername={ownerKey}
-          termLabel={termLabel}
-          termRange={termRange}
-          onSelectMoreSection={handleNavClick}
-          onBackHome={() => handleNavClick('Home')}
-        />
-      )}
+
+              {upcomingEvents.length === 0 ? (
+                <p style={{ margin: 0, fontSize: '0.8rem', color: HIBISCUS_COLORS.textMuted }}>
+                  No upcoming assignments due soon.
+                </p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {upcomingEvents.map((ev) => (
+                    <div
+                      key={ev.id}
+                      style={{
+                        padding: '10px 12px',
+                        borderRadius: '8px',
+                        backgroundColor: '#F8F9FA',
+                        border: '1px solid #ECEEF2'
+                      }}
+                    >
+                      <div style={{ fontWeight: '600', fontSize: '0.83rem' }}>{ev.title}</div>
+                      <div style={{ fontSize: '0.74rem', color: HIBISCUS_COLORS.textMuted, marginTop: '2px' }}>
+                        {ev.meta}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </main>
+        ) : (
+          <StudentMoreTab
+            activeSection={activeNav}
+            studentId={activeCard?.id ?? studentId}
+            studentName={activeCard?.name ?? studentName}
+            studentRecord={activeCard?.rawStudent || null}
+            studentKeys={allChildrenKeys}
+            classesList={allChildrenClasses}
+            allAssignments={allChildrenAssignments}
+            newsItems={newsItems}
+            upcomingEvents={upcomingEvents}
+            tenantId={effectiveTenant}
+            teacherUsername={ownerKey}
+            termLabel={termLabel}
+            termRange={termRange}
+            onSelectMoreSection={handleNavClick}
+            onBackHome={() => handleNavClick('Home')}
+          />
+        )}
+      </div>
     </div>
   );
 }
